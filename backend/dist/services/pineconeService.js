@@ -1,0 +1,130 @@
+// import { pineconeIndex } from '../utils/pinecone.js';
+// import { embedDocuments, embedQuery } from './cohereService.js';
+// import { ScoredPineconeRecord } from '@pinecone-database/pinecone';
+// // Simple text chunking function
+// const chunkText = (text: string, chunkSize = 500): string[] => {
+//   const chunks = [];
+//   for (let i = 0; i < text.length; i += chunkSize) {
+//     chunks.push(text.substring(i, i + chunkSize));
+//   }
+//   return chunks;
+// };
+// export const upsertEmailChunks = async (emailContent: string, emailId: string, userId: string): Promise<void> => {
+//   const chunks = chunkText(emailContent);
+//   const embeddings = await embedDocuments(chunks);
+//   const vectors = chunks.map((chunk, i) => ({
+//     id: `${emailId}-chunk-${i}`,
+//     values: embeddings[i],
+//     metadata: { originalText: chunk, emailId },
+//   }));
+//   // Upsert in batches of 100 to avoid API limits
+//   for (let i = 0; i < vectors.length; i += 100) {
+//     const batch = vectors.slice(i, i + 100);
+//     // Use the user's ID as a namespace for data isolation
+//     await pineconeIndex.namespace(userId).upsert(batch);
+//   }
+// };
+// export const queryRelevantEmailChunks = async (query: string, userId: string): Promise<ScoredPineconeRecord<Record<string, any>>[]> => {
+//   const queryEmbedding = await embedQuery(query);
+//   const queryResult = await pineconeIndex.namespace(userId).query({
+//     topK: 5, // Retrieve top 5 most relevant email chunks
+//     vector: queryEmbedding,
+//     includeMetadata: true,
+//   });
+//   return queryResult.matches || [];
+// };
+//-------------------------------------------------------------------------
+// import { pineconeIndex } from '../utils/pinecone.js';
+// import { embedDocuments, embedQuery } from './cohereService.js';
+// import { ScoredPineconeRecord } from '@pinecone-database/pinecone';
+// const chunkText = (text: string, chunkSize = 500): string[] => {
+//   const chunks = [];
+//   for (let i = 0; i < text.length; i += chunkSize) {
+//     chunks.push(text.substring(i, i + chunkSize));
+//   }
+//   return chunks;
+// };
+// export const upsertEmailChunks = async (emailContent: string, emailId: string, userId: string): Promise<void> => {
+//   const chunks = chunkText(emailContent);
+//   const embeddings = await embedDocuments(chunks);
+//   const vectors = chunks.map((chunk, i) => ({
+//     id: `${emailId}-chunk-${i}`,
+//     values: embeddings[i],
+//     metadata: {
+//       originalText: chunk as string,
+//       emailId: emailId as string,
+//       chunkIndex: i,
+//     },
+//   }));
+//   for (let i = 0; i < vectors.length; i += 100) {
+//     const batch = vectors.slice(i, i + 100);
+//     await pineconeIndex.namespace(userId).upsert(batch);
+//   }
+// };
+// export const queryRelevantEmailChunks = async (
+//   query: string,
+//   userId: string
+// ): Promise<ScoredPineconeRecord<{ originalText: string; emailId: string; chunkIndex: number }>[]> => {
+//   const queryEmbedding = await embedQuery(query);
+//   const queryResult = await pineconeIndex.namespace(userId).query({
+//     topK: 5,
+//     vector: queryEmbedding,
+//     includeMetadata: true,
+//   });
+//   return (queryResult.matches || []).filter(
+//     (m): m is ScoredPineconeRecord<{ originalText: string; emailId: string; chunkIndex: number }> =>
+//       typeof m.metadata?.originalText === 'string'
+//   );
+// };
+//-------------------------------------------------------------------------
+import { pineconeIndex } from '../utils/pinecone.js';
+import { embedDocuments, embedQuery } from './cohereService.js';
+import crypto from 'crypto';
+// Chunk helper
+const chunkText = (text, chunkSize = 500) => {
+    const chunks = [];
+    for (let i = 0; i < text.length; i += chunkSize) {
+        chunks.push(text.substring(i, i + chunkSize));
+    }
+    return chunks;
+};
+// Hash helper for dedupe protection
+const hash = (str) => crypto.createHash('sha256').update(str).digest('hex');
+export const upsertEmailChunks = async (emailContent, emailId, userId, emailMeta) => {
+    const chunks = chunkText(emailContent);
+    const embeddings = await embedDocuments(chunks);
+    const emailContentHash = hash(emailContent);
+    const vectors = chunks.map((chunk, i) => ({
+        id: `${emailId}-chunk-${i}`,
+        values: embeddings[i],
+        metadata: {
+            // Chunk info
+            originalText: chunk,
+            chunkIndex: i,
+            // Email-level info (CRITICAL)
+            emailId,
+            messageId: emailMeta.messageId,
+            subject: emailMeta.subject,
+            from: emailMeta.from,
+            to: emailMeta.to,
+            emailTimestamp: emailMeta.timestamp,
+            emailContentHash
+        }
+    }));
+    // Upsert in batches of 100
+    for (let i = 0; i < vectors.length; i += 100) {
+        const batch = vectors.slice(i, i + 100);
+        await pineconeIndex.namespace(userId).upsert(batch);
+    }
+};
+// Query relevant chunks
+export const queryRelevantEmailChunks = async (query, userId) => {
+    const queryEmbedding = await embedQuery(query);
+    const queryResult = await pineconeIndex.namespace(userId).query({
+        topK: 10,
+        vector: queryEmbedding,
+        includeMetadata: true
+    });
+    return (queryResult.matches || []).filter((m) => typeof m.metadata?.originalText === 'string');
+};
+//# sourceMappingURL=pineconeService.js.map
